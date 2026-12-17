@@ -578,6 +578,7 @@
     (function () {
       const STORAGE_KEY = 'grafik_rezerwacji_v1';
       const SHEETS_KEY = 'grafik_sheets_url_v1';
+      const DEFAULT_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbyuK2lP5T0AEUwEjxql7twb6ckCTOkbfmBYRhk4KzOnDRx5DUGOqwIwtkcR9LDIwood/exec';
       const ADMIN_PIN = '1234';
       const MAX_PER_SLOT = 2;
       const HOURS = ['08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00'];
@@ -589,13 +590,12 @@
       let selectedSlot = null; // { date, hour, location }
       let isAdmin = false;
       let bookings = loadLocalBookings();
-      let sheetsUrl = safeGet(SHEETS_KEY) || '';
+      let sheetsUrl = (safeGet(SHEETS_KEY) || DEFAULT_SHEETS_URL).trim();
       let saveTimer = null;
 
       const weekLabelEl = document.getElementById('weekLabel');
       const mainEl = document.getElementById('mainContainer');
       const selectedInfoEl = document.getElementById('selectedInfo');
-      const syncBadgeEl = document.getElementById('syncBadge');
       const nameInputEl = document.getElementById('nameInput');
       const bookBtnEl = document.getElementById('bookBtn');
 
@@ -606,11 +606,40 @@
         try { localStorage.setItem(k, v); } catch (e) {}
       }
 
+      function normalizeHour(val) {
+        const s = String(val || '').trim();
+        const match = s.match(/^(\d{1,2}):(\d{2})/);
+        if (!match) return s;
+        return String(match[1]).padStart(2, '0') + ':' + match[2];
+      }
+
+      function normalizeDate(val) {
+        const s = String(val || '').trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+        const parsed = new Date(s);
+        if (!Number.isNaN(parsed.getTime())) {
+          return formatIso(parsed);
+        }
+        return s;
+      }
+
+      function normalizeBookingItem(b) {
+        if (!b || typeof b !== 'object') return null;
+        return {
+          id: String(b.id || ('id_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7))).trim(),
+          date: normalizeDate(b.date),
+          hour: normalizeHour(b.hour),
+          location: String(b.location || '').trim(),
+          name: String(b.name || '').trim(),
+          createdAt: b.createdAt ? String(b.createdAt) : new Date().toISOString()
+        };
+      }
+
       function loadLocalBookings() {
         try {
           const raw = safeGet(STORAGE_KEY);
           const parsed = raw ? JSON.parse(raw) : [];
-          return Array.isArray(parsed) ? parsed : [];
+          return Array.isArray(parsed) ? parsed.map(normalizeBookingItem).filter(Boolean) : [];
         } catch (e) {
           return [];
         }
@@ -665,7 +694,9 @@
       }
 
       function getSlotBookings(iso, hour) {
-        return bookings.filter(b => b.date === iso && b.hour === hour);
+        const targetHour = normalizeHour(hour);
+        const targetDate = normalizeDate(iso);
+        return bookings.filter(b => normalizeDate(b.date) === targetDate && normalizeHour(b.hour) === targetHour);
       }
 
       function setSyncStatus(text) {
@@ -683,7 +714,7 @@
           const res = await fetch(sheetsUrl, { method: 'GET', cache: 'no-store' });
           const data = await res.json();
           if (data && data.ok && Array.isArray(data.bookings)) {
-            bookings = data.bookings;
+            bookings = data.bookings.map(normalizeBookingItem).filter(Boolean);
             saveLocalBookings();
             render();
             setSyncStatus('Połączono');
@@ -706,7 +737,7 @@
           });
           const data = await res.json();
           if (data && data.ok && Array.isArray(data.bookings)) {
-            bookings = data.bookings;
+            bookings = data.bookings.map(normalizeBookingItem).filter(Boolean);
             saveLocalBookings();
             render();
             setSyncStatus('Połączono');
@@ -730,7 +761,7 @@
           });
           const data = await res.json();
           if (data && data.ok && Array.isArray(data.bookings)) {
-            bookings = data.bookings;
+            bookings = data.bookings.map(normalizeBookingItem).filter(Boolean);
             saveLocalBookings();
             render();
             setSyncStatus('Połączono');
@@ -861,8 +892,8 @@
           card.appendChild(head);
 
           const dayItems = bookings
-            .filter(b => b.date === d.iso)
-            .sort((a, b) => a.hour.localeCompare(b.hour));
+            .filter(b => normalizeDate(b.date) === d.iso)
+            .sort((a, b) => normalizeHour(a.hour).localeCompare(normalizeHour(b.hour)));
 
           const list = document.createElement('div');
           list.className = 'ov-list';
@@ -876,7 +907,7 @@
             dayItems.forEach(item => {
               const row = document.createElement('div');
               row.className = 'ov-row';
-              row.innerHTML = '<span class="ov-hour">' + item.hour + '</span><span>' + item.name + '</span>';
+              row.innerHTML = '<span class="ov-hour">' + normalizeHour(item.hour) + '</span><span>' + item.name + '</span>';
               list.appendChild(row);
             });
           }
@@ -918,8 +949,8 @@
 
         const newItem = {
           id: 'id_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-          date: selectedSlot.date,
-          hour: selectedSlot.hour,
+          date: normalizeDate(selectedSlot.date),
+          hour: normalizeHour(selectedSlot.hour),
           location: selectedSlot.location,
           name: normalized,
           createdAt: new Date().toISOString()
@@ -1029,13 +1060,11 @@
         adminStatus.textContent = sheetsUrl ? 'Zapisano link arkusza.' : 'Wyczyszczono link (tryb lokalny).';
         syncFromSheets();
       });
-if (!sheetsUrl) {
-  sheetsUrl = 'https://script.google.com/macros/s/AKfycbyuK2lP5T0AEUwEjxql7twb6ckCTOkbfmBYRhk4KzOnDRx5DUGOqwIwtkcR9LDIwood/exec';
-  safeSet(SHEETS_KEY, sheetsUrl);
-}
-      
-      
-      
+
+      if (!safeGet(SHEETS_KEY)) {
+        safeSet(SHEETS_KEY, sheetsUrl);
+      }
+
       // INIT
       render();
       syncFromSheets();
