@@ -1029,7 +1029,13 @@
         adminStatus.textContent = sheetsUrl ? 'Zapisano link arkusza.' : 'Wyczyszczono link (tryb lokalny).';
         syncFromSheets();
       });
-
+if (!sheetsUrl) {
+  sheetsUrl = 'https://script.google.com/macros/s/AKfycbyuK2lP5T0AEUwEjxql7twb6ckCTOkbfmBYRhk4KzOnDRx5DUGOqwIwtkcR9LDIwood/exec';
+  safeSet(SHEETS_KEY, sheetsUrl);
+}
+      
+      
+      
       // INIT
       render();
       syncFromSheets();
