@@ -135,54 +135,40 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
 
 <script>
 (function () {
-  const STORAGE_KEY = 'grafik_rezerwacji_v2';
-  const SHEETS_KEY = 'grafik_sheets_url_v2';
-  const DEFAULT_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbyuK2lP5T0AEUwEjxql7twb6ckCTOkbfmBYRhk4KzOnDRx5DUGOqwIwtkcR9LDIwood/exec';
-  const SCRIPT_VERSION = 'v3';
-  const MAX_PER_SLOT = 2;
-  const HOURS = ['08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00'];
-  const DAY_NAMES = ['Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'];
-  const DAY_LOCS = ['Cmentarz','Netto','Netto','Cmentarz','Netto','Cmentarz'];
-  const MONTHS = { jan:0, feb:1, mar:2, apr:3, may:4, jun:5, jul:6, aug:7, sep:8, oct:9, nov:10, dec:11 };
+  var STORAGE_KEY = 'grafik_rezerwacji_v2';
+  var SHEETS_KEY = 'grafik_sheets_url_v2';
+  var DEFAULT_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbyuK2lP5T0AEUwEjxql7twb6ckCTOkbfmBYRhk4KzOnDRx5DUGOqwIwtkcR9LDIwood/exec';
+  var SCRIPT_VERSION = 'v3';
+  var MAX_PER_SLOT = 2;
+  var HOURS = ['08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00'];
+  var DAY_NAMES = ['Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'];
+  var DAY_LOCS = ['Cmentarz','Netto','Netto','Cmentarz','Netto','Cmentarz'];
+  var MONTHS = { jan:0, feb:1, mar:2, apr:3, may:4, jun:5, jul:6, aug:7, sep:8, oct:9, nov:10, dec:11 };
 
-  let currentMonday = getMonday(new Date());
-  let viewMode = 'grid';
-  let selectedSlot = null;
-  let isAdmin = false;
-  let adminPin = '';
-  let busy = false;
-  let serverOk = true;
-  let bookings = loadLocalBookings();
-  let sheetsUrl = (safeGet(SHEETS_KEY) || DEFAULT_SHEETS_URL).trim();
-  let syncState = sheetsUrl ? 'Ładowanie...' : 'Tryb lokalny';
-  let saveTimer = null;
-
-  const $ = id => document.getElementById(id);
-  const weekLabelEl = $('weekLabel'), mainEl = $('mainContainer'), selectedInfoEl = $('selectedInfo');
-  const nameInputEl = $('nameInput'), bookBtnEl = $('bookBtn');
-
+  // ---------- funkcje pomocnicze (zwykłe funkcje, dostępne od samego początku) ----------
+  function $(id) { return document.getElementById(id); }
   function safeGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function safeSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
-  const pad = n => String(n).padStart(2, '0');
-  const formatIso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-  const formatShort = d => pad(d.getDate()) + '.' + pad(d.getMonth() + 1);
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function formatIso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function formatShort(d) { return pad(d.getDate()) + '.' + pad(d.getMonth() + 1); }
+  function todayIso() { return formatIso(new Date()); }
 
   function getMonday(date) {
-    const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    const day = d.getDay();
+    var d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    var day = d.getDay();
     d.setDate(d.getDate() + (day === 0 ? 1 : 1 - day));
     return d;
   }
 
-  // Rozpoznaje godzinę w każdym formacie: "10:00", "9:00", "10.00", ISO z "T", tekst z godziną w środku
   function normalizeHour(val) {
-    const s = String(val || '').trim();
-    let m = s.match(/^(\d{1,2})[:.](\d{2})/);
+    var s = String(val || '').trim();
+    var m = s.match(/^(\d{1,2})[:.](\d{2})/);
     if (m) return pad(m[1]) + ':' + m[2];
     if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
-      const d = new Date(s);
-      if (!Number.isNaN(d.getTime())) {
-        const mins = Math.round((d.getHours() * 60 + d.getMinutes()) / 60) * 60;
+      var d = new Date(s);
+      if (!isNaN(d.getTime())) {
+        var mins = Math.round((d.getHours() * 60 + d.getMinutes()) / 60) * 60;
         return pad(Math.floor(mins / 60) % 24) + ':00';
       }
     }
@@ -191,29 +177,30 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
   }
 
   function normalizeDate(val, createdAt) {
-    const s = String(val || '').trim();
+    var s = String(val || '').trim();
     if (!s) return '';
     if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
     if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
-      const d = new Date(s);
-      return Number.isNaN(d.getTime()) ? s.slice(0, 10) : formatIso(d);
+      var d = new Date(s);
+      return isNaN(d.getTime()) ? s.slice(0, 10) : formatIso(d);
     }
-    let dm = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+    var dm = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/);
     if (dm) return dm[3] + '-' + pad(dm[2]) + '-' + pad(dm[1]);
-    const parts = s.replace(/,/g, ' ').split(/\s+/);
-    let monthIdx = null, dayNum = null, year = null;
-    for (const p of parts) {
-      const low = p.toLowerCase().slice(0, 3);
+    var parts = s.replace(/,/g, ' ').split(/\s+/);
+    var monthIdx = null, dayNum = null, year = null;
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      var low = p.toLowerCase().slice(0, 3);
       if (MONTHS[low] !== undefined && monthIdx === null) monthIdx = MONTHS[low];
       else if (/^\d{4}$/.test(p)) year = parseInt(p, 10);
       else if (/^\d{1,2}$/.test(p) && dayNum === null) dayNum = parseInt(p, 10);
     }
     if (monthIdx !== null && dayNum !== null) {
       if (!year) {
-        const c = createdAt ? new Date(createdAt) : new Date();
-        const ok = !Number.isNaN(c.getTime());
-        const baseY = ok ? c.getFullYear() : new Date().getFullYear();
-        const baseM = ok ? c.getMonth() : new Date().getMonth();
+        var c = createdAt ? new Date(createdAt) : new Date();
+        var ok = !isNaN(c.getTime());
+        var baseY = ok ? c.getFullYear() : new Date().getFullYear();
+        var baseM = ok ? c.getMonth() : new Date().getMonth();
         year = (baseM >= 10 && monthIdx <= 1) ? baseY + 1 : baseY;
       }
       return formatIso(new Date(year, monthIdx, dayNum));
@@ -223,7 +210,86 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
 
   function normalizeBookingItem(b) {
     if (!b || typeof b !== 'object') return null;
-    const createdAt = b.createdAt ? String(b.createdAt) : new Date().toISOString();
+    var createdAt = b.createdAt ? String(b.createdAt) : new Date().toISOString();
     return {
       id: String(b.id || ('id_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7))).trim(),
-      date: normalizeDate(b.date,
+      date: normalizeDate(b.date, createdAt),
+      hour: normalizeHour(b.hour),
+      location: String(b.location || '').trim(),
+      name: String(b.name || '').trim(),
+      createdAt: createdAt
+    };
+  }
+
+  function loadLocalBookings() {
+    try {
+      var arr = JSON.parse(safeGet(STORAGE_KEY) || '[]');
+      return Array.isArray(arr) ? arr.map(normalizeBookingItem).filter(Boolean) : [];
+    } catch (e) { return []; }
+  }
+
+  function normalizeName(input) {
+    return String(input || '').trim().replace(/\s+/g, ' ').split(' ').filter(Boolean)
+      .map(function (p) { return p.charAt(0).toLocaleUpperCase('pl-PL') + p.slice(1).toLocaleLowerCase('pl-PL'); }).join(' ');
+  }
+  function nameKey(n) { return String(n || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pl-PL'); }
+
+  // ---------- stan ----------
+  var currentMonday = getMonday(new Date());
+  var viewMode = 'grid';
+  var selectedSlot = null;
+  var isAdmin = false;
+  var adminPin = '';
+  var busy = false;
+  var serverOk = true;
+  var bookings = loadLocalBookings();
+  var sheetsUrl = (safeGet(SHEETS_KEY) || DEFAULT_SHEETS_URL).trim();
+  var syncState = sheetsUrl ? 'Ładowanie...' : 'Tryb lokalny';
+  var saveTimer = null;
+
+  var weekLabelEl = $('weekLabel'), mainEl = $('mainContainer'), selectedInfoEl = $('selectedInfo');
+  var nameInputEl = $('nameInput'), bookBtnEl = $('bookBtn');
+
+  function saveLocalBookings() { safeSet(STORAGE_KEY, JSON.stringify(bookings)); }
+
+  function setBookings(list) {
+    bookings = list.map(normalizeBookingItem).filter(Boolean);
+    saveLocalBookings();
+  }
+
+  function getWeekDays() {
+    var arr = [];
+    for (var i = 0; i < 6; i++) {
+      var d = new Date(currentMonday.getFullYear(), currentMonday.getMonth(), currentMonday.getDate() + i);
+      arr.push({ dateObj: d, iso: formatIso(d), short: formatShort(d), name: DAY_NAMES[i], location: DAY_LOCS[i] });
+    }
+    return arr;
+  }
+
+  function getSlotBookings(iso, hour) {
+    var h = normalizeHour(hour);
+    return bookings.filter(function (b) { return b.date === iso && b.hour === h; });
+  }
+
+  function okLabel() { return serverOk ? 'Połączono' : 'STARY SKRYPT – zrób nowe wdrożenie'; }
+
+  function setSync(text) {
+    syncState = text;
+    var el = $('syncBadge');
+    if (el) {
+      el.textContent = text;
+      el.classList.toggle('warn', !serverOk && text === okLabel());
+    }
+  }
+
+  function checkVersion(data) {
+    if (data && typeof data === 'object') serverOk = data.version === SCRIPT_VERSION;
+  }
+
+  async function api(payload) {
+    var res = await fetch(sheetsUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload)
+    });
+    var
