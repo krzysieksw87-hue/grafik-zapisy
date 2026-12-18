@@ -436,7 +436,7 @@ table.schedule thead th.past{background:#f2f5f9;opacity:.84}
     var left = document.createElement('span');
     if (!selectedSlot) {
       left.className = 'muted';
-      left.textContent = 'Dotknij wolną godzinę w grafiku — minione terminy są zablokowane';
+      left.textContent = 'Dotknij wolną godzinę i wpisz swoje Imię i Nazwisko';
     } else if (isPastSlot(selectedSlot.date, selectedSlot.hour) && !isAdmin) {
       left.className = 'warn';
       left.textContent = 'Ten termin już minął — nie można się zapisać';
@@ -733,95 +733,4 @@ table.schedule thead th.past{background:#f2f5f9;opacity:.84}
         setSync('Błąd zapisu', true);
       }
     } catch (e) {
-      alert('Brak połączenia – rezerwacja NIE została zapisana. Spróbuj ponownie.');
-      setSync('Brak połączenia', true);
-    } finally {
-      busy = false;
-      renderSelectedInfo();
-      if (!bookBtnEl.classList.contains('saved')) bookBtnEl.textContent = 'Rezerwuję';
-    }
-  }
-
-  $('prevWeek').addEventListener('click', function () { currentMonday.setDate(currentMonday.getDate() - 7); selectedSlot = null; render(); });
-  $('nextWeek').addEventListener('click', function () { currentMonday.setDate(currentMonday.getDate() + 7); selectedSlot = null; render(); });
-  $('viewGridBtn').addEventListener('click', function (e) { viewMode = 'grid'; e.target.classList.add('active'); $('viewOverviewBtn').classList.remove('active'); render(); });
-  $('viewOverviewBtn').addEventListener('click', function (e) { viewMode = 'overview'; e.target.classList.add('active'); $('viewGridBtn').classList.remove('active'); render(); });
-  $('todayBtn').addEventListener('click', function () {
-    currentMonday = getMonday(new Date());
-    selectedSlot = null;
-    dayIdx = defaultDayIdx();
-    mainEl.scrollTop = 0;
-    render();
-    var t = mainEl.querySelector('th.today');
-    if (t && t.scrollIntoView) t.scrollIntoView({ inline: 'center', block: 'nearest' });
-    syncFromSheets(false);
-  });
-  $('refreshBtn').addEventListener('click', function () { syncFromSheets(false); });
-  bookBtnEl.addEventListener('click', handleBook);
-  nameInputEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') handleBook(); });
-
-  window.addEventListener('resize', function () {
-    var m = isMobile();
-    if (m !== lastMobile) { lastMobile = m; render(); }
-  });
-
-  document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') syncFromSheets(true);
-  });
-
-  var adminModal = $('adminModal'), pinStep = $('pinStep'), adminPanel = $('adminPanel');
-  var pinInput = $('pinInput'), pinError = $('pinError'), sheetsUrlInput = $('sheetsUrlInput'), adminStatus = $('adminStatus');
-
-  $('adminBtn').addEventListener('click', function () {
-    pinError.textContent = '';
-    adminStatus.textContent = '';
-    sheetsUrlInput.value = sheetsUrl;
-    pinStep.style.display = isAdmin ? 'none' : 'block';
-    adminPanel.style.display = isAdmin ? 'flex' : 'none';
-    pinInput.value = '';
-    adminModal.classList.add('open');
-    if (!isAdmin) pinInput.focus();
-  });
-  function closeModal() { adminModal.classList.remove('open'); }
-  $('closeAdminBtn1').addEventListener('click', closeModal);
-  $('closeAdminBtn2').addEventListener('click', closeModal);
-  pinInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') $('unlockAdminBtn').click(); });
-
-  $('unlockAdminBtn').addEventListener('click', async function () {
-    var pin = pinInput.value.trim();
-    if (!pin && sheetsUrl) { pinError.textContent = 'Podaj PIN.'; return; }
-    if (!sheetsUrl) {
-      isAdmin = true;
-      pinStep.style.display = 'none';
-      adminPanel.style.display = 'flex';
-      render();
-      return;
-    }
-    pinError.textContent = 'Sprawdzanie...';
-    try {
-      var data = await api({ action: 'auth', pin: pin });
-      if (data && data.ok) {
-        isAdmin = true;
-        adminPin = pin;
-        pinError.textContent = '';
-        pinStep.style.display = 'none';
-        adminPanel.style.display = 'flex';
-        render();
-      } else pinError.textContent = 'Nieprawidłowy PIN.';
-    } catch (e) { pinError.textContent = 'Brak połączenia z serwerem.'; }
-  });
-
-  $('logoutAdminBtn').addEventListener('click', function () { isAdmin = false; adminPin = ''; closeModal(); render(); });
-  $('saveSheetsBtn').addEventListener('click', function () {
-    sheetsUrl = sheetsUrlInput.value.trim();
-    safeSet(SHEETS_KEY, sheetsUrl);
-    adminStatus.textContent = sheetsUrl ? 'Zapisano link arkusza.' : 'Wyczyszczono link (tryb lokalny).';
-    syncFromSheets(false);
-  });
-
-  render();
-  syncFromSheets(false);
-})();
-</script>
-</body>
-</html>
+      alert('Brak połączenia – rezerw
