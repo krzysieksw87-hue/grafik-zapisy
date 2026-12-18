@@ -161,7 +161,6 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
   var STORAGE_KEY = 'grafik_rezerwacji_v3';
   var SHEETS_KEY = 'grafik_sheets_url_v3';
   var DEFAULT_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbyuK2lP5T0AEUwEjxql7twb6ckCTOkbfmBYRhk4KzOnDRx5DUGOqwIwtkcR9LDIwood/exec';
-  var SCRIPT_VERSION = 'v3';
   var MAX_PER_SLOT = 2;
   var HOURS = ['08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00'];
   var DAY_NAMES = ['Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'];
@@ -181,7 +180,7 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
   function getMonday(date) {
     var d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
     var day = d.getDay();
-    d.setDate(d.getDate() + (day === 0 ? 1 : 1 - day));
+    d.setDate(d.getDate() + (day === 0 ? -6 : 1 - day));
     return d;
   }
 
@@ -231,8 +230,6 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
     return s;
   }
 
-  // Termin jest zapisany w samym ID rezerwacji: b_RRRR-MM-DD_GG-MM_xxxx
-  // Dzięki temu Google nie może przestawić godziny ani daty.
   function makeId(date, hour) {
     return 'b_' + date + '_' + hour.replace(':', '-') + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   }
@@ -272,7 +269,6 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
   var isAdmin = false;
   var adminPin = '';
   var busy = false;
-  var serverOk = true;
   var bookings = loadLocalBookings();
   var sheetsUrl = (safeGet(SHEETS_KEY) || DEFAULT_SHEETS_URL).trim();
   var syncState = sheetsUrl ? 'Ładowanie...' : 'Tryb lokalny';
@@ -307,16 +303,12 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
     return bookings.filter(function (b) { return b.date === iso && b.hour === h; });
   }
 
-  function okLabel() { return serverOk ? 'Połączono' : 'Stary skrypt Google (brak blokad na serwerze)'; }
+  function okLabel() { return 'Połączono'; }
 
   function setSync(text) {
     syncState = text;
     var el = $('syncBadge');
-    if (el) { el.textContent = text; el.classList.toggle('warn', !serverOk && text === okLabel()); }
-  }
-
-  function checkVersion(data) {
-    if (data && typeof data === 'object') serverOk = data.version === SCRIPT_VERSION;
+    if (el) { el.textContent = text; el.classList.remove('warn'); }
   }
 
   async function api(payload) {
@@ -325,9 +317,7 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload)
     });
-    var data = await res.json();
-    checkVersion(data);
-    return data;
+    return await res.json();
   }
 
   async function syncFromSheets() {
@@ -336,7 +326,6 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
       setSync('Ładowanie...');
       var res = await fetch(sheetsUrl, { method: 'GET', cache: 'no-store' });
       var data = await res.json();
-      checkVersion(data);
       if (data && data.ok && Array.isArray(data.bookings)) {
         setBookings(data.bookings);
         render();
@@ -381,7 +370,7 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
       left.textContent = 'Wybrano: ' + (day ? day.name + ' ' + day.short : selectedSlot.date) + ' • ' + selectedSlot.hour + ' (' + selectedSlot.location + ')';
     }
     var right = document.createElement('span');
-    right.className = 'muted' + (!serverOk && syncState === okLabel() ? ' warn' : '');
+    right.className = 'muted';
     right.id = 'syncBadge';
     right.textContent = syncState;
     selectedInfoEl.appendChild(left);
@@ -604,7 +593,6 @@ table.schedule thead th.today{background:#1d4ed8;border-bottom:3px solid #fbbf24
         try {
           var res = await fetch(sheetsUrl, { method: 'GET', cache: 'no-store' });
           var fresh = await res.json();
-          checkVersion(fresh);
           if (fresh && fresh.ok && Array.isArray(fresh.bookings)) { setBookings(fresh.bookings); render(); }
         } catch (e) {}
       }
