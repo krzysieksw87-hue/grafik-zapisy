@@ -35,7 +35,7 @@ html,body{margin:0;padding:0;height:100%;font-family:-apple-system,BlinkMacSyste
 .seg{display:flex;background:rgba(15,23,42,.25);border:1px solid rgba(255,255,255,.25);border-radius:10px;padding:3px;gap:3px}
 .seg button{background:transparent;color:#e2e8f0;border:none;border-radius:7px;padding:7px 12px;font-size:14px;font-weight:600;cursor:pointer}
 .seg button.active{background:#ffffff;color:var(--accent-dark)}
-.main{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;position:relative;background:var(--bg)}
+.main{flex:1;min-height:160px;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;position:relative;background:var(--bg)}
 table.schedule{border-collapse:separate;border-spacing:0;width:100%;table-layout:fixed}
 table.schedule th,table.schedule td{border-right:1px solid var(--border);border-bottom:1px solid var(--border);padding:0;vertical-align:top}
 table.schedule thead th{position:sticky;top:0;z-index:20;background:var(--panel);padding:8px 4px;text-align:center;border-bottom:2px solid var(--accent)}
@@ -179,10 +179,9 @@ table.schedule thead th.today{background:var(--today-bg);border-bottom:3px solid
 
 <script>
 (function () {
-  var STORAGE_KEY = 'grafik_rezerwacji_v3';
-  var SHEETS_KEY = 'grafik_sheets_url_v3';
+  var STORAGE_KEY = 'grafik_rezerwacji_v4';
+  var SHEETS_KEY = 'grafik_sheets_url_v4';
   var DEFAULT_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbyuK2lP5T0AEUwEjxql7twb6ckCTOkbfmBYRhk4KzOnDRx5DUGOqwIwtkcR9LDIwood/exec';
-  var SCRIPT_VERSION = 'v3';
   var MAX_PER_SLOT = 2;
   var HOURS = ['08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00'];
   var DAY_NAMES = ['Poniedziałek','Wtorek','Środa','Czwartek','Piątek','Sobota'];
@@ -262,12 +261,16 @@ table.schedule thead th.today{background:var(--today-bg);border-bottom:3px solid
     var id = String(b.id || '').trim();
     if (!id) id = 'id_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
     var m = id.match(/^b_(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})_/);
+    var date = m ? m[1] : normalizeDate(b.date, createdAt);
+    var hour = m ? (m[2] + ':' + m[3]) : normalizeHour(b.hour);
+    var name = String(b.name || '').trim();
+    if (!date || !hour || !name) return null;
     return {
       id: id,
-      date: m ? m[1] : normalizeDate(b.date, createdAt),
-      hour: m ? (m[2] + ':' + m[3]) : normalizeHour(b.hour),
+      date: date,
+      hour: hour,
       location: String(b.location || '').trim(),
-      name: String(b.name || '').trim(),
+      name: name,
       createdAt: createdAt
     };
   }
@@ -291,7 +294,7 @@ table.schedule thead th.today{background:var(--today-bg);border-bottom:3px solid
   var isAdmin = false;
   var adminPin = '';
   var busy = false;
-  var serverOk = true;
+  var syncing = false;
   var bookings = loadLocalBookings();
   var sheetsUrl = (safeGet(SHEETS_KEY) || DEFAULT_SHEETS_URL).trim();
   var syncState = sheetsUrl ? 'Ładowanie...' : 'Tryb lokalny';
@@ -299,11 +302,15 @@ table.schedule thead th.today{background:var(--today-bg);border-bottom:3px solid
   var dayIdx = 0;
   var lastMobile = isMobile();
 
-  var weekLabelEl = $('weekLabel'), mainEl = $('mainContainer'), selectedInfoEl =$('selectedInfo');
-  var nameInputEl = $('nameInput'), bookBtnEl =$('bookBtn');
+  var weekLabelEl = $('weekLabel'), mainEl = $('mainContainer'), selectedInfoEl = $('selectedInfo');
+  var nameInputEl = $('nameInput'), bookBtnEl = $('bookBtn');
 
   function saveLocalBookings() { safeSet(STORAGE_KEY, JSON.stringify(bookings)); }
-  function setBookings(list) { bookings = list.map(normalizeBookingItem).filter(Boolean); saveLocalBookings(); }
+  function setBookings(list) {
+    if (!Array.isArray(list)) return;
+    bookings = list.map(normalizeBookingItem).filter(Boolean);
+    saveLocalBookings();
+  }
 
   function getWeekDays() {
     var arr = [];
@@ -326,16 +333,18 @@ table.schedule thead th.today{background:var(--today-bg);border-bottom:3px solid
     return bookings.filter(function (b) { return b.date === iso && b.hour === h; });
   }
 
-  function okLabel() { return serverOk ? 'Połączono' : 'Stary skrypt Google (brak blokad na serwerze)'; }
-
-  function setSync(text) {
+  function setSync(text, isWarn) {
     syncState = text;
     var el = $('syncBadge');
-    if (el) { el.textContent = text; el.classList.toggle('warn', !serverOk && text === okLabel()); }
+    if (el) {
+      el.textContent = text;
+      el.classList.toggle('warn', !!isWarn);
+    }
   }
 
-  function checkVersion(data) {
-    if (data && typeof data === 'object') serverOk = data.version === SCRIPT_VERSION;
+  async function parseJsonResponse(res) {
+    var txt = await res.text();
+    try { return JSON.parse(txt); } catch (e) { return { ok: false, error: 'niepoprawna odpowiedź serwera' }; }
   }
 
   async function api(payload) {
@@ -344,24 +353,29 @@ table.schedule thead th.today{background:var(--today-bg);border-bottom:3px solid
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload)
     });
-    var data = await res.json();
-    checkVersion(data);
-    return data;
+    return await parseJsonResponse(res);
   }
 
-  async function syncFromSheets() {
-    if (!sheetsUrl) { setSync('Tryb lokalny'); return; }
+  async function syncFromSheets(silent) {
+    if (!sheetsUrl) { setSync('Tryb lokalny', false); return; }
+    if (syncing) return;
+    syncing = true;
     try {
-      setSync('Ładowanie...');
+      if (!silent) setSync('Ładowanie...', false);
       var res = await fetch(sheetsUrl, { method: 'GET', cache: 'no-store' });
-      var data = await res.json();
-      checkVersion(data);
+      var data = await parseJsonResponse(res);
       if (data && data.ok && Array.isArray(data.bookings)) {
         setBookings(data.bookings);
         render();
-        setSync(okLabel());
-      } else setSync('Błąd arkusza');
-    } catch (e) { setSync('Brak połączenia'); }
+        setSync('Połączono', false);
+      } else {
+        setSync('Błąd arkusza', true);
+      }
+    } catch (e) {
+      setSync('Brak połączenia', true);
+    } finally {
+      syncing = false;
+    }
   }
 
   async function deleteBooking(id) {
@@ -371,20 +385,25 @@ table.schedule thead th.today{background:var(--today-bg);border-bottom:3px solid
     render();
     if (!sheetsUrl) return;
     try {
-      setSync('Usuwanie...');
+      setSync('Usuwanie...', false);
       var data = await api({ action: 'delete', id: id, pin: adminPin });
       if (data && data.ok) {
         if (Array.isArray(data.bookings)) setBookings(data.bookings);
-        render(); setSync(okLabel());
+        render();
+        setSync('Połączono', false);
       } else {
-        bookings = backup; saveLocalBookings();
+        bookings = backup;
+        saveLocalBookings();
         if (data && data.error === 'unauthorized') { isAdmin = false; adminPin = ''; }
-        render(); setSync('Błąd usuwania');
+        render();
+        setSync('Błąd usuwania', true);
         alert('Nie usunięto: ' + ((data && data.error) || 'błąd serwera'));
       }
     } catch (e) {
-      bookings = backup; saveLocalBookings(); render();
-      setSync('Brak połączenia');
+      bookings = backup;
+      saveLocalBookings();
+      render();
+      setSync('Brak połączenia', true);
       alert('Brak połączenia – wpis NIE został usunięty.');
     }
   }
@@ -400,7 +419,7 @@ table.schedule thead th.today{background:var(--today-bg);border-bottom:3px solid
       left.textContent = 'Wybrano: ' + (day ? day.name + ' ' + day.short : selectedSlot.date) + ' • ' + selectedSlot.hour + ' (' + selectedSlot.location + ')';
     }
     var right = document.createElement('span');
-    right.className = 'muted' + (!serverOk && syncState === okLabel() ? ' warn' : '');
+    right.className = 'muted';
     right.id = 'syncBadge';
     right.textContent = syncState;
     selectedInfoEl.appendChild(left);
@@ -509,7 +528,7 @@ table.schedule thead th.today{background:var(--today-bg);border-bottom:3px solid
     });
     wrap.appendChild(chips);
 
-    var d = days[dayIdx];
+    var d = days[dayIdx] || days[0];
     var title = document.createElement('div');
     title.className = 'day-title';
     title.innerHTML = '<strong>' + d.name + ' ' + d.short + '</strong>' + locBadge(d.location) + (d.iso === todayIso() ? '<span class="today-tag">DZIŚ</span>' : '');
@@ -586,4 +605,175 @@ table.schedule thead th.today{background:var(--today-bg);border-bottom:3px solid
     try {
       var st = mainEl.scrollTop, sl = mainEl.scrollLeft;
       var days = getWeekDays();
-      weekLabelEl.textContent = days[0].short + ' – ' + days[5].short + '.' + days[5].dateObj.getFull
+      if (dayIdx < 0 || dayIdx >= days.length) dayIdx = 0;
+      weekLabelEl.textContent = days[0].short + ' – ' + days[5].short + '.' + days[5].dateObj.getFullYear();
+      renderSelectedInfo();
+      if (viewMode === 'overview') renderOverview(days);
+      else if (isMobile()) renderMobile(days);
+      else renderGrid(days);
+      mainEl.scrollTop = st;
+      mainEl.scrollLeft = sl;
+    } catch (err) {
+      mainEl.textContent = 'Błąd wyświetlania: ' + String(err);
+    }
+  }
+
+  function bookingSaved() {
+    nameInputEl.value = '';
+    bookBtnEl.classList.add('saved');
+    bookBtnEl.textContent = 'Zapisano!';
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      bookBtnEl.classList.remove('saved');
+      bookBtnEl.textContent = 'Rezerwuję';
+    }, 2000);
+  }
+
+  async function handleBook() {
+    if (busy) return;
+    if (!selectedSlot) { alert('Najpierw dotknij wolną godzinę w grafiku.'); return; }
+    var name = normalizeName(nameInputEl.value);
+    if (!name) { nameInputEl.focus(); return; }
+
+    busy = true;
+    bookBtnEl.disabled = true;
+    bookBtnEl.textContent = 'Zapisuję...';
+    try {
+      if (sheetsUrl) {
+        try {
+          var res = await fetch(sheetsUrl, { method: 'GET', cache: 'no-store' });
+          var fresh = await parseJsonResponse(res);
+          if (fresh && fresh.ok && Array.isArray(fresh.bookings)) { setBookings(fresh.bookings); render(); }
+        } catch (e) {}
+      }
+
+      var existing = getSlotBookings(selectedSlot.date, selectedSlot.hour);
+      if (existing.some(function (b) { return nameKey(b.name) === nameKey(name); })) {
+        alert('Ta osoba jest już zapisana na ten termin.');
+        return;
+      }
+      if (existing.length >= MAX_PER_SLOT) {
+        alert('Ten termin jest już pełny (max ' + MAX_PER_SLOT + ' osoby).');
+        return;
+      }
+
+      var item = {
+        id: makeId(selectedSlot.date, selectedSlot.hour),
+        date: selectedSlot.date,
+        hour: selectedSlot.hour,
+        location: selectedSlot.location,
+        name: name,
+        createdAt: new Date().toISOString()
+      };
+
+      if (!sheetsUrl) {
+        bookings.push(item);
+        saveLocalBookings();
+        render();
+        bookingSaved();
+        return;
+      }
+
+      setSync('Zapisywanie...', false);
+      var data = await api({ action: 'add', booking: item });
+      if (data && Array.isArray(data.bookings)) { setBookings(data.bookings); render(); }
+      if (data && data.ok) {
+        setSync('Połączono', false);
+        bookingSaved();
+      } else {
+        alert('Rezerwacja NIE została zapisana: ' + ((data && data.error) || 'błąd serwera'));
+        setSync('Błąd zapisu', true);
+      }
+    } catch (e) {
+      alert('Brak połączenia – rezerwacja NIE została zapisana. Spróbuj ponownie.');
+      setSync('Brak połączenia', true);
+    } finally {
+      busy = false;
+      bookBtnEl.disabled = false;
+      if (!bookBtnEl.classList.contains('saved')) bookBtnEl.textContent = 'Rezerwuję';
+    }
+  }
+
+  $('prevWeek').addEventListener('click', function () { currentMonday.setDate(currentMonday.getDate() - 7); selectedSlot = null; render(); });
+  $('nextWeek').addEventListener('click', function () { currentMonday.setDate(currentMonday.getDate() + 7); selectedSlot = null; render(); });
+  $('viewGridBtn').addEventListener('click', function (e) { viewMode = 'grid'; e.target.classList.add('active'); $('viewOverviewBtn').classList.remove('active'); render(); });
+  $('viewOverviewBtn').addEventListener('click', function (e) { viewMode = 'overview'; e.target.classList.add('active'); $('viewGridBtn').classList.remove('active'); render(); });
+  $('todayBtn').addEventListener('click', function () {
+    currentMonday = getMonday(new Date());
+    selectedSlot = null;
+    dayIdx = defaultDayIdx();
+    mainEl.scrollTop = 0;
+    render();
+    var t = mainEl.querySelector('th.today');
+    if (t && t.scrollIntoView) t.scrollIntoView({ inline: 'center', block: 'nearest' });
+    syncFromSheets(false);
+  });
+  $('refreshBtn').addEventListener('click', function () { syncFromSheets(false); });
+  bookBtnEl.addEventListener('click', handleBook);
+  nameInputEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') handleBook(); });
+
+  window.addEventListener('resize', function () {
+    var m = isMobile();
+    if (m !== lastMobile) { lastMobile = m; render(); }
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') syncFromSheets(true);
+  });
+
+  var adminModal = $('adminModal'), pinStep = $('pinStep'), adminPanel = $('adminPanel');
+  var pinInput = $('pinInput'), pinError = $('pinError'), sheetsUrlInput = $('sheetsUrlInput'), adminStatus = $('adminStatus');
+
+  $('adminBtn').addEventListener('click', function () {
+    pinError.textContent = '';
+    adminStatus.textContent = '';
+    sheetsUrlInput.value = sheetsUrl;
+    pinStep.style.display = isAdmin ? 'none' : 'block';
+    adminPanel.style.display = isAdmin ? 'flex' : 'none';
+    pinInput.value = '';
+    adminModal.classList.add('open');
+    if (!isAdmin) pinInput.focus();
+  });
+  function closeModal() { adminModal.classList.remove('open'); }
+  $('closeAdminBtn1').addEventListener('click', closeModal);
+  $('closeAdminBtn2').addEventListener('click', closeModal);
+  pinInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') $('unlockAdminBtn').click(); });
+
+  $('unlockAdminBtn').addEventListener('click', async function () {
+    var pin = pinInput.value.trim();
+    if (!pin && sheetsUrl) { pinError.textContent = 'Podaj PIN.'; return; }
+    if (!sheetsUrl) {
+      isAdmin = true;
+      pinStep.style.display = 'none';
+      adminPanel.style.display = 'flex';
+      render();
+      return;
+    }
+    pinError.textContent = 'Sprawdzanie...';
+    try {
+      var data = await api({ action: 'auth', pin: pin });
+      if (data && data.ok) {
+        isAdmin = true;
+        adminPin = pin;
+        pinError.textContent = '';
+        pinStep.style.display = 'none';
+        adminPanel.style.display = 'flex';
+        render();
+      } else pinError.textContent = 'Nieprawidłowy PIN.';
+    } catch (e) { pinError.textContent = 'Brak połączenia z serwerem.'; }
+  });
+
+  $('logoutAdminBtn').addEventListener('click', function () { isAdmin = false; adminPin = ''; closeModal(); render(); });
+  $('saveSheetsBtn').addEventListener('click', function () {
+    sheetsUrl = sheetsUrlInput.value.trim();
+    safeSet(SHEETS_KEY, sheetsUrl);
+    adminStatus.textContent = sheetsUrl ? 'Zapisano link arkusza.' : 'Wyczyszczono link (tryb lokalny).';
+    syncFromSheets(false);
+  });
+
+  render();
+  syncFromSheets(false);
+})();
+</script>
+</body>
+</html>
